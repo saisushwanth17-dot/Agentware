@@ -73,7 +73,7 @@ class MockSandboxService:
             recipient=recipient,
             subject=subject,
             body=body,
-            timestamp=datetime.now().isoformat(timespec="seconds"),
+            timestamp=datetime.now().isoformat(),
             is_read=False,
             thread_id=thread_id,
             folder="inbox",
@@ -96,7 +96,7 @@ class MockSandboxService:
             recipient=to,
             subject=subject,
             body=body,
-            timestamp=datetime.now().isoformat(timespec="seconds"),
+            timestamp=datetime.now().isoformat(),
             is_read=True,
             thread_id=thread_id,
             folder="drafts",
@@ -112,7 +112,7 @@ class MockSandboxService:
                 if email.id == draft_id and email.folder == "drafts":
                     email.folder = "sent"
                     email.is_read = True
-                    email.timestamp = datetime.now().isoformat(timespec="seconds")
+                    email.timestamp = datetime.now().isoformat()
                     return email.model_copy()
         return None
 
@@ -130,7 +130,7 @@ class MockSandboxService:
             recipient=to,
             subject=subject,
             body=body,
-            timestamp=datetime.now().isoformat(timespec="seconds"),
+            timestamp=datetime.now().isoformat(),
             is_read=True,
             thread_id=thread_id,
             folder="sent",
