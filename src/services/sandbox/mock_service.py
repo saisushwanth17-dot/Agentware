@@ -58,6 +58,15 @@ class MockSandboxService:
                     return True
         return False
 
+    def mark_as_unread(self, email_id: str) -> bool:
+        """Mark an email as unread. Return True if found, False otherwise."""
+        with self._lock:
+            for email in self._emails:
+                if email.id == email_id:
+                    email.is_read = False
+                    return True
+        return False
+
     def create_incoming_email(
         self,
         sender: str,
@@ -115,6 +124,36 @@ class MockSandboxService:
                     email.timestamp = datetime.now().isoformat()
                     return email.model_copy()
         return None
+
+    def update_draft(
+        self,
+        draft_id: str,
+        body: Optional[str] = None,
+        subject: Optional[str] = None,
+        to: Optional[str] = None,
+    ) -> Optional[MockEmail]:
+        """Update fields of an existing draft without dispatching it."""
+        with self._lock:
+            for email in self._emails:
+                if email.id == draft_id and email.folder == "drafts":
+                    if body is not None:
+                        email.body = body
+                    if subject is not None:
+                        email.subject = subject
+                    if to is not None:
+                        email.recipient = to
+                    email.timestamp = datetime.now().isoformat()
+                    return email.model_copy()
+        return None
+
+    def move_to_trash(self, email_id: str) -> bool:
+        """Move an email to the trash folder. Return True if found, False otherwise."""
+        with self._lock:
+            for email in self._emails:
+                if email.id == email_id:
+                    email.folder = "trash"
+                    return True
+        return False
 
     def send_email(
         self,

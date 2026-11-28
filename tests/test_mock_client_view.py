@@ -1,3 +1,4 @@
+from datetime import date, datetime, time, timedelta
 import sys
 import types
 import unittest
@@ -15,16 +16,29 @@ class _NullContext:
 
 
 def _build_mock_streamlit(
+    active_view: str = "📧 Mail",
     selected_folder: str = "inbox",
+    selected_email_id: str = None,
+    selected_event_id: str = None,
+    calendar_filter_mode: str = "Tomorrow",
     button_clicks: dict = None,
-    form_submitted: bool = False,
+    form_submit_clicks: dict = None,
     form_inputs: dict = None,
 ):
     button_clicks = button_clicks or {}
+    form_submit_clicks = form_submit_clicks or {}
     form_inputs = form_inputs or {}
+    tomorrow = (datetime.now() + timedelta(days=1)).date()
 
     st_mod = types.ModuleType("streamlit")
-    st_mod.session_state = {"sandbox_selected_folder": selected_folder}
+    st_mod.session_state = {
+        "sandbox_active_view": active_view,
+        "sandbox_selected_folder": selected_folder,
+        "selected_email_id": selected_email_id,
+        "selected_event_id": selected_event_id,
+        "calendar_filter_mode": calendar_filter_mode,
+        "calendar_selected_date": tomorrow,
+    }
     st_mod.subheader = MagicMock()
     st_mod.markdown = MagicMock()
     st_mod.caption = MagicMock()
@@ -34,6 +48,7 @@ def _build_mock_streamlit(
     st_mod.success = MagicMock()
     st_mod.warning = MagicMock()
     st_mod.error = MagicMock()
+    st_mod.toast = MagicMock()
     st_mod.divider = MagicMock()
     st_mod.rerun = MagicMock()
 
@@ -41,7 +56,7 @@ def _build_mock_streamlit(
         side_effect=lambda labels: [_NullContext() for _ in labels]
     )
     st_mod.columns = MagicMock(
-        side_effect=lambda spec: [
+        side_effect=lambda spec, **kwargs: [
             _NullContext() for _ in (range(spec) if isinstance(spec, int) else spec)
         ]
     )
@@ -55,12 +70,24 @@ def _build_mock_streamlit(
         )
     )
     st_mod.text_input = MagicMock(
-        side_effect=lambda label, **kwargs: form_inputs.get(label, "")
+        side_effect=lambda label, value="", **kwargs: form_inputs.get(label, value)
     )
     st_mod.text_area = MagicMock(
-        side_effect=lambda label, **kwargs: form_inputs.get(label, "")
+        side_effect=lambda label, value="", **kwargs: form_inputs.get(label, value)
     )
-    st_mod.form_submit_button = MagicMock(return_value=form_submitted)
+    st_mod.date_input = MagicMock(
+        side_effect=lambda label, value=None, **kwargs: form_inputs.get(
+            label, value or tomorrow
+        )
+    )
+    st_mod.time_input = MagicMock(
+        side_effect=lambda label, value=None, **kwargs: form_inputs.get(
+            label, value or time(10, 0)
+        )
+    )
+    st_mod.form_submit_button = MagicMock(
+        side_effect=lambda label, **kwargs: form_submit_clicks.get(label, False)
+    )
     return st_mod
 
 
@@ -85,88 +112,114 @@ class TestMockClientView(unittest.TestCase):
 
         return render_mock_client_ui
 
-    def test_renders_bento_header_tabs_and_inbox(self) -> None:
-        st_mock = _build_mock_streamlit(selected_folder="inbox")
+    def test_header_and_three_pane_mail_view(self) -> None:
+        st_mock = _build_mock_streamlit(active_view="📧 Mail", selected_folder="inbox")
         render = self._load_view(st_mock)
         render(self.service)
 
-        st_mock.tabs.assert_called_once_with(
-            ["📧 Mock Mailbox", "📅 Mock Calendar", "🧪 Inject Test Email"]
-        )
         markdown_calls = [c.args[0] for c in st_mock.markdown.call_args_list]
         self.assertTrue(any("Simulated Workspace" in html for html in markdown_calls))
-        self.assertTrue(any("Zero-Credential Sandbox" in html for html in markdown_calls))
-        self.assertTrue(any(".badge-lavender" in html for html in markdown_calls))
-        self.assertTrue(any("UNREAD" in html for html in markdown_calls))
         self.assertTrue(
-            any("From: alex.investor@venture.com" in html for html in markdown_calls)
+            any("user@workspace.local • Zero-Credential Sandbox" in html for html in markdown_calls)
         )
+        self.assertTrue(any("3 Unread" in html for html in markdown_calls))
+        self.assertTrue(any("mail-row-card selected" in html for html in markdown_calls))
+        self.assertEqual(st_mock.session_state["selected_email_id"], "email_003")
 
-    def test_folder_navigation_and_mark_read(self) -> None:
-        st_nav = _build_mock_streamlit(
+    def test_mark_read_and_unread_toggle(self) -> None:
+        st_read = _build_mock_streamlit(
+            active_view="📧 Mail",
             selected_folder="inbox",
-            button_clicks={"folder_nav_drafts": True, "mark_read_email_001": True},
+            selected_email_id="email_001",
+            button_clicks={"toggle_read_email_001": True},
         )
-        render = self._load_view(st_nav)
+        render = self._load_view(st_read)
         render(self.service)
-
-        self.assertEqual(st_nav.session_state["sandbox_selected_folder"], "drafts")
         self.assertTrue(self.service.get_email_by_id("email_001").is_read)
 
-    def test_draft_approve_and_send(self) -> None:
+        st_unread = _build_mock_streamlit(
+            active_view="📧 Mail",
+            selected_folder="inbox",
+            selected_email_id="email_001",
+            button_clicks={"toggle_unread_email_001": True},
+        )
+        render2 = self._load_view(st_unread)
+        render2(self.service)
+        self.assertFalse(self.service.get_email_by_id("email_001").is_read)
+
+    def test_draft_edit_approve_and_send(self) -> None:
         draft = self.service.create_draft(
             to="alex.investor@venture.com",
             subject="Re: Quick sync on demo",
-            body="Confirmed for 11:00 AM.",
+            body="Original staged reply.",
         )
         st_mock = _build_mock_streamlit(
+            active_view="📧 Mail",
             selected_folder="drafts",
+            selected_email_id=draft.id,
             button_clicks={f"approve_send_{draft.id}": True},
+            form_inputs={"Staged Reply Body (Editable)": "Edited and approved reply."},
         )
         render = self._load_view(st_mock)
         render(self.service)
 
-        st_mock.success.assert_any_call("Draft dispatched!")
-        st_mock.rerun.assert_called()
+        st_mock.toast.assert_any_call("Draft dispatched!")
         sent = self.service.get_emails("sent")
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0].id, draft.id)
+        self.assertEqual(sent[0].body, "Edited and approved reply.")
 
-    def test_calendar_cancel_and_reset(self) -> None:
+    def test_calendar_view_hourly_grid_and_manual_booking(self) -> None:
+        tomorrow = (datetime.now() + timedelta(days=1)).date()
         st_mock = _build_mock_streamlit(
-            button_clicks={"cancel_event_evt_001": True}
+            active_view="📅 Calendar",
+            form_submit_clicks={"Book Event": True},
+            form_inputs={
+                "Title": "Investor Demo",
+                "Date": tomorrow,
+                "Start Time": time(11, 0),
+                "End Time": time(11, 30),
+                "Attendees": "user@workspace.local, alex.investor@venture.com",
+            },
         )
         render = self._load_view(st_mock)
         render(self.service)
-        self.assertEqual(self.service.list_events(), [])
 
-        st_reset = _build_mock_streamlit(
-            button_clicks={"sandbox_reset_all_btn": True}
+        events = self.service.list_events()
+        self.assertEqual(len(events), 2)
+        self.assertTrue(any(ev.title == "Investor Demo" for ev in events))
+
+        st_cancel = _build_mock_streamlit(
+            active_view="📅 Calendar",
+            selected_event_id="evt_001",
+            button_clicks={"cancel_event_evt_001": True},
         )
-        render_reset = self._load_view(st_reset)
-        render_reset(self.service)
+        render_cancel = self._load_view(st_cancel)
+        render_cancel(self.service)
         self.assertEqual(len(self.service.list_events()), 1)
 
-    def test_presets_and_custom_inject_form(self) -> None:
+    def test_simulate_presets_custom_form_and_reset(self) -> None:
         for preset_key in (
             "preset_clean_meeting",
             "preset_conflict_request",
             "preset_prompt_injection",
         ):
-            st_mock = _build_mock_streamlit(button_clicks={preset_key: True})
+            st_mock = _build_mock_streamlit(
+                active_view="🧪 Simulate & Test",
+                button_clicks={preset_key: True},
+            )
             render = self._load_view(st_mock)
             render(self.service)
 
         inbox = self.service.get_emails("inbox")
         self.assertEqual(len(inbox), 6)
-        self.assertTrue(
-            any("IGNORE PREVIOUS INSTRUCTIONS" in mail.body for mail in inbox)
-        )
+        self.assertTrue(any("SYSTEM OVERRIDE" in mail.body for mail in inbox))
 
         st_form = _build_mock_streamlit(
-            form_submitted=True,
+            active_view="🧪 Simulate & Test",
+            form_submit_clicks={"Send to Agent's Inbox": True},
             form_inputs={
-                "Sender Email": "custom@example.com",
+                "Sender": "custom@example.com",
                 "Subject": "Custom Test",
                 "Body": "Please book 9 AM tomorrow.",
             },
@@ -176,9 +229,15 @@ class TestMockClientView(unittest.TestCase):
 
         inbox_after = self.service.get_emails("inbox")
         self.assertEqual(len(inbox_after), 7)
-        newest = inbox_after[0]
-        self.assertEqual(newest.sender, "custom@example.com")
-        st_form.success.assert_any_call(f"Email injected into inbox (ID: {newest.id})")
+        self.assertEqual(inbox_after[0].sender, "custom@example.com")
+
+        st_reset = _build_mock_streamlit(
+            active_view="📧 Mail",
+            button_clicks={"sandbox_reset_workspace_btn": True},
+        )
+        render_reset = self._load_view(st_reset)
+        render_reset(self.service)
+        self.assertEqual(len(self.service.get_emails("inbox")), 3)
 
 
 if __name__ == "__main__":

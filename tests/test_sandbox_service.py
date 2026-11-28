@@ -40,6 +40,11 @@ class TestMockSandboxService(unittest.TestCase):
         unread_after = self.service.get_unread_emails()
         self.assertEqual([e.id for e in unread_after], ["email_003", "email_002"])
 
+        self.assertTrue(self.service.mark_as_unread("email_001"))
+        self.assertFalse(self.service.mark_as_unread("email_missing"))
+        self.assertEqual(len(self.service.get_unread_emails()), 3)
+        self.assertTrue(self.service.mark_as_read("email_001"))
+
         found = self.service.get_email_by_id("email_001")
         self.assertIsNotNone(found)
         self.assertTrue(found.is_read)
@@ -63,11 +68,20 @@ class TestMockSandboxService(unittest.TestCase):
         self.assertEqual(draft.folder, "drafts")
         self.assertEqual(len(self.service.get_emails("drafts")), 1)
 
+        updated_draft = self.service.update_draft(draft.id, body="11:00 AM works great!")
+        self.assertIsNotNone(updated_draft)
+        self.assertEqual(updated_draft.body, "11:00 AM works great!")
+
         sent_from_draft = self.service.send_draft(draft.id)
         self.assertIsNotNone(sent_from_draft)
         self.assertEqual(sent_from_draft.folder, "sent")
+        self.assertEqual(sent_from_draft.body, "11:00 AM works great!")
         self.assertEqual(len(self.service.get_emails("drafts")), 0)
         self.assertIsNone(self.service.send_draft(draft.id))
+
+        self.assertTrue(self.service.move_to_trash(incoming.id))
+        self.assertFalse(self.service.move_to_trash("missing_id"))
+        self.assertEqual(len(self.service.get_emails("trash")), 1)
 
         direct_sent = self.service.send_email(
             to="dev@workspace.local",
