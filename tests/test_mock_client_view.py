@@ -24,7 +24,7 @@ def _build_mock_streamlit(
     form_inputs = form_inputs or {}
 
     st_mod = types.ModuleType("streamlit")
-    st_mod.session_state = {}
+    st_mod.session_state = {"sandbox_selected_folder": selected_folder}
     st_mod.subheader = MagicMock()
     st_mod.markdown = MagicMock()
     st_mod.caption = MagicMock()
@@ -49,13 +49,6 @@ def _build_mock_streamlit(
     st_mod.container = MagicMock(side_effect=lambda *args, **kwargs: _NullContext())
     st_mod.form = MagicMock(side_effect=lambda *args, **kwargs: _NullContext())
 
-    def _radio(label, options, format_func=None, key=None):
-        if format_func:
-            for opt in options:
-                format_func(opt)
-        return selected_folder
-
-    st_mod.radio = MagicMock(side_effect=_radio)
     st_mod.button = MagicMock(
         side_effect=lambda label, key=None, **kwargs: button_clicks.get(
             key or label, False
@@ -92,21 +85,33 @@ class TestMockClientView(unittest.TestCase):
 
         return render_mock_client_ui
 
-    def test_renders_header_tabs_and_inbox(self) -> None:
+    def test_renders_bento_header_tabs_and_inbox(self) -> None:
         st_mock = _build_mock_streamlit(selected_folder="inbox")
         render = self._load_view(st_mock)
         render(self.service)
 
-        st_mock.subheader.assert_called_once_with(
-            "📬 Simulated Workspace (Zero-Credential Sandbox)"
-        )
         st_mock.tabs.assert_called_once_with(
             ["📧 Mock Mailbox", "📅 Mock Calendar", "🧪 Inject Test Email"]
         )
-        expander_labels = [c.args[0] for c in st_mock.expander.call_args_list]
+        markdown_calls = [c.args[0] for c in st_mock.markdown.call_args_list]
+        self.assertTrue(any("Simulated Workspace" in html for html in markdown_calls))
+        self.assertTrue(any("Zero-Credential Sandbox" in html for html in markdown_calls))
+        self.assertTrue(any(".badge-lavender" in html for html in markdown_calls))
+        self.assertTrue(any("UNREAD" in html for html in markdown_calls))
         self.assertTrue(
-            any("🔵 From: alex.investor@venture.com — Quick sync on demo" in lbl for lbl in expander_labels)
+            any("From: alex.investor@venture.com" in html for html in markdown_calls)
         )
+
+    def test_folder_navigation_and_mark_read(self) -> None:
+        st_nav = _build_mock_streamlit(
+            selected_folder="inbox",
+            button_clicks={"folder_nav_drafts": True, "mark_read_email_001": True},
+        )
+        render = self._load_view(st_nav)
+        render(self.service)
+
+        self.assertEqual(st_nav.session_state["sandbox_selected_folder"], "drafts")
+        self.assertTrue(self.service.get_email_by_id("email_001").is_read)
 
     def test_draft_approve_and_send(self) -> None:
         draft = self.service.create_draft(
@@ -173,9 +178,7 @@ class TestMockClientView(unittest.TestCase):
         self.assertEqual(len(inbox_after), 7)
         newest = inbox_after[0]
         self.assertEqual(newest.sender, "custom@example.com")
-        self.assertTrue(
-            any(newest.id in call.args[0] for call in st_form.success.call_args_list)
-        )
+        st_form.success.assert_any_call(f"Email injected into inbox (ID: {newest.id})")
 
 
 if __name__ == "__main__":
